@@ -79,6 +79,8 @@ def test_order_and_duplicates():
             assert got[e["seq"]][1]["balance_after"] == bal
         assert res[:10] == res[10:]
         assert await c.send(c.start) == (200, ACK)
+        again = await c.send({**evs[0], "received_at": ts(200)})
+        assert again == got[2]
         assert await c.send({**evs[0], "amount": 5}) == (409, {"error": "PAYLOAD_MISMATCH"})
     run(go())
 
@@ -149,7 +151,16 @@ def test_several_matches_priority_stop_and_default():
         c = Client(rs)
         await c.send(c.start)
         r = (await c.send(c.transfer(2, 35)))[1]
-        assert (r["decision"], r["matched_rules"], r["reason_codes"], r["facts"]) == ("DECLINE", ["a", "b", "c"], ["CARD_TESTING", "MULE_ACTIVITY"], {})
+        assert (r["decision"], r["matched_rules"], r["reason_codes"], r["facts"]) == ("DECLINE", ["a", "b", "c"], ["MULE_ACTIVITY"], {})
+        hold = [("h1", 1, True, "If the amount is 1 or more, hold it with no fraud reason and keep checking the rest."),
+                ("h2", 2, True, "If the amount is 2 or more, hold it as mule activity and keep checking the rest."),
+                ("h3", 3, True, "If the amount is 3 or more, hold it as card testing and keep checking the rest."),
+                ("h4", 4, True, "If the amount is 4 or more, approve it as an account takeover and keep checking the rest.")]
+        for sid, n, want in (("H1", 1, ["NONE"]), ("H2", 9, ["MULE_ACTIVITY", "CARD_TESTING"])):
+            h = Client(ruleset(*hold), sid=sid)
+            await h.send(h.start)
+            r = (await h.send(h.transfer(2, n)))[1]
+            assert (r["decision"], r["reason_codes"]) == ("HOLD", want)
         await c.send(c.ev(3, "RULES_UPDATE", rules=ruleset(default=("HOLD", "MULE_ACTIVITY"))))
         r = (await c.send(c.transfer(4, 35)))[1]
         assert (r["decision"], r["matched_rules"], r["reason_codes"]) == ("HOLD", [], ["MULE_ACTIVITY"])

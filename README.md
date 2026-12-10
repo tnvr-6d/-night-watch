@@ -30,9 +30,11 @@ The `Dockerfile` runs on any container host and listens on `$PORT`. Keep **one i
 - `app/rules.py`: strict-type operators, priority, stop, defaults.
 - `app/llm.py`: optional. If `LLM_API_KEY` is set, only rule texts the parser is unsure about are sent to the model, with a 6 s limit. With `LLM_MODE=all` the model reads every rule, and the parser wins only where it is sure and the model finds no keyword. If the call fails, the parser's best reading is used. Defaults to OpenAI `gpt-6.1-terra`; change with `LLM_MODEL`, `LLM_EFFORT`, or `LLM_BASE_URL` (any OpenAI-compatible API). Check it with `python scripts/check_llm.py`.
 
-## Assumption
+## Organizers' clarifications applied
 
-The statement does not say how several matching rules combine. We use the strictest decision (DECLINE, then HOLD, then APPROVE) and list the distinct reasons of all matched rules in evaluation order, leaving out `NONE` when another reason is present.
+- Several matched rules: the strictest decision wins (DECLINE, then HOLD, then APPROVE).
+- `reason_codes` come only from matched rules with the winning decision, without `NONE` when there is another reason.
+- A duplicate may have a different `received_at`.
 
 ## Tech stack and AI disclosure
 

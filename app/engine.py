@@ -16,7 +16,8 @@ _compiled = {}      # rule text -> compiled rule
 
 
 def canonical(ev):
-    return json.dumps(ev, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    """Identity of a delivery. A duplicate may carry another received_at (organizers' clarification)."""
+    return json.dumps({k: v for k, v in ev.items() if k != "received_at"}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
 async def compile_rule(text):

@@ -88,9 +88,10 @@ class Ruleset:
         facts = {f: get(f) for f in self.facts}
         if not matched:
             return self.default["decision"], [self.default["reason"]], [], False, facts
-        # The statement does not spell out how several matches combine. Assumption: the strictest
-        # decision wins, and reasons are the distinct non-NONE reasons in evaluation order.
+        # Organizers' clarification: the strictest decision wins, reasons come only from the matched
+        # rules with that decision, and NONE is left out when there is another reason.
         decision = max((r["then"]["decision"] for r in matched), key=SEVERITY.get)
-        reasons = list(dict.fromkeys(r["then"]["reason"] for r in matched if r["then"]["reason"] != "NONE")) or ["NONE"]
+        reasons = list(dict.fromkeys(r["then"]["reason"] for r in matched
+                                     if r["then"]["decision"] == decision and r["then"]["reason"] != "NONE")) or ["NONE"]
         freeze = any(r["then"]["decision"] == "DECLINE" and r["then"]["freeze"] for r in matched)
         return decision, reasons, [r["id"] for r in matched], freeze, facts
