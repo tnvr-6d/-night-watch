@@ -32,7 +32,9 @@ async def compile_rule(text):
             better = await llm.read_rule(text)
             if better is None:
                 return rule          # not cached, so a later night may ask the model again
-            rule = better
+            # the model sometimes calls a known fact undefined; a sure parser knows better
+            if not (sure and llm.knows_all(rule["when"]) and not llm.knows_all(better["when"])):
+                rule = better
         if len(_compiled) > 20000:
             _compiled.clear()
         _compiled[text] = rule

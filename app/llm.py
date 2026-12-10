@@ -6,9 +6,12 @@ import asyncio
 import json
 import logging
 import os
+import ssl
+import threading
 import urllib.error
-import urllib.request
+import http.client
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 from .features import BUILTINS, EVENT_FIELDS, FEATURES
 
@@ -17,10 +20,12 @@ KEY = (os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
 URL = (os.getenv("LLM_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
 MODEL = os.getenv("LLM_MODEL") or "gpt-6.1-terra"
 EFFORT = os.getenv("LLM_EFFORT", "none")       # empty: do not send the parameter
-TIMEOUT = float(os.getenv("LLM_TIMEOUT_S") or "5")
+TIMEOUT = float(os.getenv("LLM_TIMEOUT_S") or "6")
 ENABLED = bool(KEY)
 ALL = os.getenv("LLM_MODE", "unsure").strip().lower() == "all"     # read every rule with the model, parser as fallback
-POOL = ThreadPoolExecutor(16)
+POOL = ThreadPoolExecutor(12)
+TLS = ssl.create_default_context() if ENABLED else None     # loading the certificates is slow, so once
+_local = threading.local()
 OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"}
 
 
@@ -83,10 +88,35 @@ def _call(text):
 
 
 def _post(body):
-    req = urllib.request.Request(URL + "/chat/completions", json.dumps(body).encode(),
-                                 {"Content-Type": "application/json", "Authorization": "Bearer " + KEY})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        return json.load(r)["choices"][0]["message"]["content"]
+    """One chat completion over a connection that each worker thread keeps open."""
+    u, data = urlsplit(URL), json.dumps(body).encode()
+    head = {"Content-Type": "application/json", "Authorization": "Bearer " + KEY}
+    for fresh in (False, True):
+        conn = getattr(_local, "conn", None)
+        reused = conn is not None and not fresh
+        if not reused:
+            conn = _local.conn = (http.client.HTTPSConnection(u.hostname, u.port, timeout=TIMEOUT, context=TLS) if u.scheme == "https"
+                                  else http.client.HTTPConnection(u.hostname, u.port, timeout=TIMEOUT))
+        try:
+            conn.request("POST", u.path + "/chat/completions", data, head)
+            res = conn.getresponse()
+            raw = res.read()
+        except Exception as e:
+            conn.close()
+            _local.conn = None
+            if reused and not isinstance(e, TimeoutError):
+                continue                        # the server had closed an idle connection
+            raise
+        if res.status != 200:
+            raise urllib.error.HTTPError(URL, res.status, res.reason, None, None)
+        return json.loads(raw)["choices"][0]["message"]["content"]
+
+
+def knows_all(c):
+    """False when a condition reads something outside the keyword table."""
+    if "fact" in c:
+        return c["fact"] in FEATURES or c["fact"] in BUILTINS or c["fact"] in EVENT_FIELDS
+    return all(knows_all(x) for x in c.get("all", []) + c.get("any", []) + ([c["not"]] if "not" in c else []))
 
 
 async def read_rule(text):

@@ -28,7 +28,7 @@ The `Dockerfile` runs on any container host and listens on `$PORT`. Keep **one i
 - `app/compiler.py`: turns a rule's English into an exact condition. It cuts out the outcome, normalises comparisons and lists, links each clause to one keyword, then parses the and/or/not grouping by lowest cost. No network call, a few milliseconds per rule.
 - `app/features.py`: the keyword table, computed from the night's full history, so a new rule sees everything that already happened.
 - `app/rules.py`: strict-type operators, priority, stop, defaults.
-- `app/llm.py`: optional. If `LLM_API_KEY` is set, only rule texts the parser is unsure about are sent to the model, with a 5 s limit. With `LLM_MODE=all` the model reads every rule. If the call fails, the parser's best reading is used. Defaults to OpenAI `gpt-6.1-terra`; change with `LLM_MODEL`, `LLM_EFFORT`, or `LLM_BASE_URL` (any OpenAI-compatible API). Check it with `python scripts/check_llm.py`.
+- `app/llm.py`: optional. If `LLM_API_KEY` is set, only rule texts the parser is unsure about are sent to the model, with a 6 s limit. With `LLM_MODE=all` the model reads every rule, and the parser wins only where it is sure and the model finds no keyword. If the call fails, the parser's best reading is used. Defaults to OpenAI `gpt-6.1-terra`; change with `LLM_MODEL`, `LLM_EFFORT`, or `LLM_BASE_URL` (any OpenAI-compatible API). Check it with `python scripts/check_llm.py`.
 
 ## Assumption
 
