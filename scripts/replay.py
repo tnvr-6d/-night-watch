@@ -28,7 +28,10 @@ def main(base, file):
     bad = 0
 
     def check(d, out):
-        out.append((d, post(base, {**d["event"], "session_id": sid})))
+        try:
+            out.append((d, post(base, {**d["event"], "session_id": sid})))
+        except Exception as e:
+            out.append((d, (0, {"no answer": str(e)})))
     done = set()
     for d in night["deliveries"]:
         if d["event"]["seq"] in done:

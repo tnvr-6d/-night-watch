@@ -6,6 +6,7 @@ import getpass
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [root, os.path.join(root, "tests")]
@@ -31,15 +32,24 @@ def tidy(w):
     return [w[0]] + sorted(map(tidy, w[1:]), key=repr) if isinstance(w, list) else w
 
 
-ok, slow, rules = 0, 0.0, [b for b in B if b[1] is not None][::8]
-for text, want, _ in rules:
+def one(case):
+    text, want, then = case
     t = time.time()
     try:
-        got = simple(llm._call(text)["when"])
-        good, note = repr(got) == repr(tidy(want)), "" if repr(got) == repr(tidy(want)) else f" got {got}"
+        r = llm._call(text)
+        got = simple(r["when"])
+        th = (r["then"]["decision"], r["then"]["reason"], r["then"]["freeze"], r["stop"])
+        good = repr(got) == repr(tidy(want)) and th == then
+        note = "" if good else f"\n       got  {got} {th}\n       want {tidy(want)} {then}"
     except Exception as e:
-        good, note = False, f" {type(e).__name__} {getattr(e, 'code', '')}"
-    dt = time.time() - t
-    ok, slow = ok + good, max(slow, dt)
-    print("ok  " if good else "FAIL", f"{dt:.1f}s", text[:60] + "..." + note)
-print(f"{llm.MODEL}: {ok}/{len(rules)} correct, slowest {slow:.1f}s (limit {llm.TIMEOUT:.0f}s)")
+        good, note = False, f"\n       {type(e).__name__} {getattr(e, 'code', '')}"
+    return good, time.time() - t, text, note
+
+
+rules = [b for b in B if b[1] is not None][-45:]
+with ThreadPoolExecutor(5) as pool:
+    res = list(pool.map(one, rules))
+for good, dt, text, note in res:
+    print("ok  " if good else "FAIL", f"{dt:.1f}s", (text if note else text[:70] + "...") + note)
+late = sum(dt > llm.TIMEOUT for _, dt, _, _ in res)
+print(f"{llm.MODEL}: {sum(r[0] for r in res)}/{len(res)} correct, slowest {max(r[1] for r in res):.1f}s, {late} over the {llm.TIMEOUT:.0f}s limit")

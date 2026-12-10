@@ -19,6 +19,7 @@ MODEL = os.getenv("LLM_MODEL") or "gpt-6.1-terra"
 EFFORT = os.getenv("LLM_EFFORT", "none")       # empty: do not send the parameter
 TIMEOUT = float(os.getenv("LLM_TIMEOUT_S") or "5")
 ENABLED = bool(KEY)
+ALL = os.getenv("LLM_MODE", "unsure").strip().lower() == "all"     # read every rule with the model, parser as fallback
 POOL = ThreadPoolExecutor(16)
 OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"}
 

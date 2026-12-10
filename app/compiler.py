@@ -446,7 +446,9 @@ def _plain(c, ctx):
         return "event.source"
     if has(r"\bcountr", c) and valued:
         return "event.merchant.country"
-    if has(r"\bhome\b|\busual\b|\bwhere they (?:normally )?live", c):
+    if has(r"\blives? in\b", c) and valued:
+        return "event.customer.home_geo"
+    if has(r"\bhome\b|\busual (?:city|place|district|location|area|town|one)\b|\b(?:normally|usually) (?:lives?|is|are|stays?)\b|\bwhere (?:they|the customer) lives?\b", c):
         return "event.customer.home_geo" if valued and not has(r"\bwhether\b", c) or has("<v", c) and not has(r"<v:(?:true|false|\d)", c) and has(r"home.*<v|usual.*<v", c) else "txn.geo_is_home"
     if has(r"\bpayee|\brecipient|\bthe receiver|\bpaid\b|\bbeing paid\b", c) and not has(r"\bsalary\b", c):
         if has(r"\bbank\b", c) and valued | has("<v", c): return "event.counterparty.bank"
@@ -464,8 +466,10 @@ def _plain(c, ctx):
     if has(r"\b(?:how the card|entry mode)\b", c): return "event.entry_mode"
     if has(r"\b(?:type|kind) of (?:event|payment|transaction)\b|\bevent(?:'s)? type\b", c): return "event.type"
     if has(r"\b(?:made|place|city|district|location|where|came|comes|happen\w*|sent) (?:from|in|is|it|this|the|was|of|at)\b|\bplace\b|\blocation\b|\bcity\b", c) and (valued or "<v" in c): return "event.geo"
-    if has(r"\bcustomer\b", c) and (valued or "<v" in c): return "event.customer.id"
-    if has(r"\baccount\b", c) and (valued or "<v" in c): return "event.account_id"
+    if has(r"\bcustomer\b|\baccount\b", c) and (valued or "<v" in c):
+        if not has(r"\b(?:customer|account)(?:'s)?(?: (?:own|id|number|itself))* (?:is|equals|<l)", c):
+            ctx.notes.append("guess:" + c.strip())
+        return "event.customer.id" if has(r"\bcustomer\b(?!'s (?:own )?account)", c) else "event.account_id"
     return None
 
 
@@ -511,7 +515,7 @@ def _enum_leaf(c):
                 return {"fact": "event.verdict", "op": op, "value": v}
     for v, p in KINDRE:
         if p.search(c) and len(c.split()) <= 14 and not has(r"\bminutes?\b|\bsince\b|\bago\b|\bnumber of\b|\blargest\b|\btotal\b|\blatest\b|\blast\b", c) and \
-                has(r"^(?:if |when )?(?:it|this|the|that|a|an|any|is|event|payment|transaction|something|we|other|for|on)\b|" + NEGV, c):
+                has(r"(?:\b(?:is|was|being|for|as|other than|equal to|equals|another|of type|we have|are)\b|'s|^an?\b|^any\b)(?: (?!made|sent|going|being|from|to|over|no|record|without|since|after)[\w'-]+){0,4} ?(?:" + dict(KINDS)[v] + r")\b|^(?:" + dict(KINDS)[v] + r")$", c):
             return {"fact": "event.type", "op": op, "value": v}
     return None
 
@@ -526,7 +530,7 @@ def resolve(chunk, ctx, prev=None):
     cmps = [(m.group(1), int(m.group(2)), m.start(), m.end()) for m in CMP.finditer(nc)]
     lst = re.search(r"<l(\d+)>", nc)
     # explicit value: equals ... / is the string ... / is 5
-    ev = re.search(r"(?:\b(?:equals?|equal to|exactly|is|was|are|as|than|from|be|named|called|in|at|of|by|being|with|to|method|came)\b|'s|:) ?(?:exactly |still |now |just )?(?:an? |the )?(?:value |number |string |text |boolean |word |name |place |country |category |city |hour )*(<q\d+>|(?<![\w:-])-?\d+(?![\w:])|true\b|false\b|null\b)", nc)
+    ev = re.search(r"(?:\b(?:equals?|equal to|exactly|is|was|are|as|than|from|be|named|called|in|at|of|by|being|with|to|method|came|hour|shows|showed|reads)\b|'s|:) ?(?:exactly |still |now |just )?(?:an? |the )?(?:value |number |string |text |boolean |word |name |place |country |category |city |hour )*(<q\d+>|(?<![\w:-])-?\d+(?![\w:])|true\b|false\b|null\b)", nc)
     qs = re.findall(r"<q\d+>", nc)
     if not ev and len(qs) == 1:
         ev = re.search(r"(<q\d+>)", nc)
@@ -565,6 +569,8 @@ def resolve(chunk, ctx, prev=None):
                 e = _enum_leaf(c)
                 if e:
                     return e
+    if prev == "f.mins_since_reset" and (qs or lst) and fact is None and has(r"\b(?:done|made|by|through|via|method|using|used|with)\b", c):
+        fact = "f.last_reset_method"
     if fact is None and (cmps or lst) and prev and len(s.split()) <= 9:
         fact = prev                                    # "... and no more than 20000"
     if fact is None:
@@ -620,7 +626,7 @@ def _with_facets(c, leaf, cmps):
             mine.add(fact)
             to.append({"fact": fact, "op": op, "value": val})
     if mine & GENERIC or cmps:
-        k = _type_of(c)
+        k = _type_of(c) or next((v for v, pt in KINDS if has(r"\b(?:by|in|as|through) (?:an? )?(?:" + pt + r")\b", c)), None)
         if k and (mine & GENERIC):
             add(more, "event.type", k)
     if not has(NEGV, c):
@@ -638,7 +644,7 @@ def _with_facets(c, leaf, cmps):
         if has(r"^ taka\b(?! of (?:balance|what))", c[b:] if c[a:a + 1] == "<" else "") and not mine & {
                 "event.amount", "account.balance", "event.customer.avg_monthly_out"} and not any(m.startswith("f.") for m in mine):
             add(after, "event.amount", n, OPN[op])
-    if has(r"\bpayees?\b|\bsomeone\b", c) and has(r"never (?:been )?paid|never sent", c) and not any(m.startswith("f.") for m in mine):
+    if has(r"\bpayees?\b|\bsomeone\b", c) and has(r"never (?:been )?paid|never sent|\b(?:brand[- ])?new payee", c) and not any(m.startswith("f.") and not m.startswith("f.mins") for m in mine):
         add(after, "counterparty.is_new", True)
     if has(r"\baway from (?:the customer's |their )?(?:home|usual)", c):
         add(after, "txn.geo_is_home", False)
@@ -647,6 +653,8 @@ def _with_facets(c, leaf, cmps):
 
 
 # ---------------------------------------------------------------- structure
+# words that may introduce a clause without being a condition
+HARMLESS = r"\b(?:" + GLUE + r"|transfers?|payments?|customers?|customer's|account|goes|going|sent|send|made|over|by|via|on|rail|looking|at|its|their|they|who|that's|meaning|means|namely|whose|where|someone|somebody|say|look|take|within|tonight|card)\b|[^\w<\s]"
 MODIFIER = r"^(?:(?:and )?(?:not )?(?:counting|including|excluding|leaving|without|with) |this (?:one|event|payment|transaction|transfer|card payment|(?:mfs )?cash-out)[\w ]*(?:included|counted|too|counts|added)|(?:in|over|during|within|across) the |from the same|for the same|on the same|by the same|to the same|made (?:from|by|on|with)|both ends|which |whatever |no matter |all |all together|the current|each |every |as |true$|too$|together$)"
 SPLIT = re.compile(r"(<(?:N|ANY|ALL|EITHER|BOTH)\d*>)|(\s*[;.,:]?\s*\b(?:and|or|but|plus|while|nor)\b(?:\s+(?:also|that|if|when|where|even|with|then|finally|lastly|last))*(?=[\s<]),?|\s*[;,:](?![\d-])|\.(?=\s|$)|\s[—–-]\s)")
 
@@ -715,12 +723,18 @@ def _tokens(t, ctx):
             else:
                 break
         if leaf is None:
-            if len(re.sub(r"\b" + GLUE + r"\b|[^\w<]", "", raw[i][1])) > 3:
+            if len(re.sub(r"\b" + GLUE + r"\b|[^\w<]", "", re.sub(HARMLESS, "", raw[i][1]))) > 3:
                 ctx.notes.append("unread:" + raw[i][1])
             i += 1
             continue
         first = leaf if "fact" in leaf else next((x for x in reversed(leaf.get("all") or []) if "fact" in x), None)
         prev = first["fact"] if first else None
+        if j > i and len(re.sub(HARMLESS, "", raw[i][1]).split()) > 0:
+            n1 = len(ctx.notes)
+            rest = resolve(raw[j][1], ctx, None)
+            del ctx.notes[n1:]
+            if rest == leaf and not re.search(MODIFIER, raw[i][1]):
+                ctx.notes.append("ignored:" + raw[i][1])
         toks.append(["L", leaf, text])
         i = j + 1
     # merge runs of separators and trim the ends
@@ -802,9 +816,10 @@ def _parse(toks):
             nxt = {}
             for (e, k, last), (c, ts) in state.items():
                 fin = c + (2 if last == "comma" else 0)
+                ts = tuple({repr(x): x for x in ts}.values())        # repr keeps 1 and True apart
                 key = (e, k)
                 if key not in out or fin < out[key][0]:
-                    out[key] = (fin, ts[0] if k == 1 else {"all" if conn == "and" else "any": list(ts)})
+                    out[key] = (fin, ts[0] if len(ts) == 1 else {"all" if conn == "and" else "any": list(ts)})
                 if e < n and toks[e][0] == "S":
                     s = toks[e]
                     if s[1] not in ("comma", conn) or (tight and re.search("[,;.:]", s[2])):
@@ -856,6 +871,11 @@ def compile_text(text):
         t = re.sub(pat, rep, t)
     t = _kinds(t)
     t = re.sub(r"\b(?:is|are|was|being|be) (?:either )?(?:missing or (?:is )?null|null or missing|missing|absent or null)\b|\bmissing or null\b", " <miss> ", t)
+    t = re.sub(r"\b(?:the |this )?customer (?:is|'s) (?:cashing out|taking cash out|withdrawing cash)(?: money)?(?: (?:through|at|via|with|from) (?:an? |the )?(?:mfs )?(?:agent|mfs))?", "it's an mfs cash-out", t)
+    t = re.sub(r"\b(?:the |this )?customer (?:is|'s) (?:paying a bill)\b", "it's a bill payment", t)
+    t = re.sub(r"\b(?:the |this )?customer (?:is|'s) (?:paying (?:by|with) (?:a |the |their )?card)\b", "it's a card payment", t)
+    t = re.sub(r"\bpayment (?:made )?(?:by|with) (?:a )?card\b", "card payment", t)
+    t = re.sub(r"\bpayment of a bill\b", "bill payment", t)
     t = re.sub(r"\bcity or district\b", "city", t)
     t = re.sub(r"\bwhether or not\b", "whether", t)
     t = _lists(t, ctx)

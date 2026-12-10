@@ -14,7 +14,8 @@ def flat(w):
         out = [w[0]]
         for x in map(flat, w[1:]):
             out += x[1:] if isinstance(x, list) and x[0] == w[0] else [x]
-        return out
+        kids = list({repr(tidy(x)): x for x in out[1:]}.values())      # saying a condition twice changes nothing
+        return kids[0] if len(kids) == 1 else [w[0]] + kids
     return ["not", flat(w[1])] if isinstance(w, list) else w
 
 

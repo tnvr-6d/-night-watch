@@ -26,8 +26,9 @@ async def compile_rule(text):
         except Exception:
             log.exception("compiler crashed on: %s", text)
             rule, sure, notes = None, False, ["crash"]
-        if not sure:
-            log.warning("unsure %s about: %s", notes, text)
+        if not sure or (llm.ENABLED and llm.ALL):
+            if not sure:
+                log.warning("unsure %s about: %s", notes, text)
             better = await llm.read_rule(text)
             if better is None:
                 return rule          # not cached, so a later night may ask the model again
